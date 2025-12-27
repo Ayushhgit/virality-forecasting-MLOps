@@ -1,0 +1,194 @@
+# Virality Forecasting System Configuration
+# Environment-specific values should be overridden via environment variables
+
+ingestion:
+  # Stream processing settings
+  kafka:
+    bootstrap_servers: ${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092}
+    consumer_group: virality-forecasting
+    topics:
+      reddit: reddit-posts
+      twitter: twitter-posts
+      synthetic: synthetic-events
+    batch_size: 100
+    poll_timeout_ms: 1000
+
+  # Rate limiting for API collectors
+  rate_limits:
+    reddit:
+      requests_per_minute: 60
+      burst_size: 10
+    twitter:
+      requests_per_minute: 300
+      burst_size: 50
+
+  # Synthetic stream settings for testing
+  synthetic:
+    events_per_second: 100
+    burst_probability: 0.05
+    viral_ratio: 0.02
+
+features:
+  # Online feature computation
+  online:
+    window_sizes: [5m, 15m, 1h, 6h, 24h]
+    engagement_velocity:
+      decay_half_life_minutes: 30
+      min_samples: 5
+    sentiment:
+      model: cardiffnlp/twitter-roberta-base-sentiment-latest
+      batch_size: 32
+      cache_ttl_seconds: 3600
+
+  # Offline feature computation
+  offline:
+    historical_lookback_days: 90
+    baseline_percentiles: [50, 75, 90, 95, 99]
+
+  # Feature store configuration
+  store:
+    backend: redis
+    redis_url: ${REDIS_URL:-redis://localhost:6379}
+    ttl_hours: 168  # 7 days
+    namespace: virality
+
+graph:
+  # Graph construction parameters
+  construction:
+    min_interaction_weight: 0.1
+    max_edges_per_node: 500
+    temporal_decay_hours: 72
+
+  # Influence scoring
+  influence:
+    algorithm: personalized_pagerank
+    damping_factor: 0.85
+    max_iterations: 100
+    convergence_threshold: 1e-6
+
+  # GNN model architecture
+  gnn:
+    hidden_dim: 128
+    num_layers: 3
+    attention_heads: 4
+    dropout: 0.1
+    aggregation: mean
+
+models:
+  # Baseline model settings
+  baseline:
+    lightgbm:
+      num_leaves: 31
+      learning_rate: 0.05
+      n_estimators: 500
+      early_stopping_rounds: 50
+      feature_fraction: 0.8
+      bagging_fraction: 0.8
+
+  # Temporal transformer settings
+  temporal:
+    d_model: 256
+    n_heads: 8
+    n_layers: 4
+    d_ff: 1024
+    dropout: 0.1
+    max_seq_length: 168  # hours
+    positional_encoding: learned
+
+  # Uncertainty quantification
+  uncertainty:
+    mc_dropout:
+      num_samples: 30
+      dropout_rate: 0.1
+    calibration:
+      method: temperature_scaling
+      num_bins: 15
+
+training:
+  # Training hyperparameters
+  batch_size: 256
+  learning_rate: 1e-4
+  weight_decay: 1e-5
+  max_epochs: 100
+  early_stopping_patience: 10
+  gradient_clip_norm: 1.0
+
+  # Validation strategy
+  validation:
+    split_strategy: temporal  # temporal, random, stratified
+    val_ratio: 0.15
+    test_ratio: 0.15
+    embargo_hours: 24  # prevent leakage
+
+  # MLflow tracking
+  mlflow:
+    tracking_uri: ${MLFLOW_TRACKING_URI:-sqlite:///mlflow.db}
+    experiment_name: virality-forecasting
+    artifact_location: ${MLFLOW_ARTIFACT_ROOT:-./mlflow-artifacts}
+
+inference:
+  # API settings
+  api:
+    host: 0.0.0.0
+    port: 8000
+    workers: 4
+    timeout_seconds: 30
+
+  # Model serving
+  serving:
+    model_path: ${MODEL_PATH:-./models/production}
+    batch_timeout_ms: 50
+    max_batch_size: 32
+    cache_predictions: true
+    cache_ttl_seconds: 300
+
+  # Latency requirements (p99)
+  latency_sla:
+    single_prediction_ms: 50
+    batch_prediction_ms: 200
+
+evaluation:
+  # Early window evaluation
+  early_window:
+    prediction_windows_minutes: [5, 15, 30, 60]
+    target_windows_hours: [1, 6, 24, 72]
+
+  # Metrics to compute
+  metrics:
+    regression: [mae, rmse, mape, r2]
+    ranking: [ndcg@10, ndcg@50, map, mrr]
+    calibration: [ece, mce, brier_score]
+
+  # Delayed label handling
+  delayed_labels:
+    max_wait_hours: 72
+    intermediate_checkpoints: [1, 6, 24]
+
+monitoring:
+  # Drift detection
+  drift:
+    reference_window_days: 7
+    detection_window_hours: 6
+    psi_threshold: 0.2
+    kl_threshold: 0.1
+    features_to_monitor: all
+
+  # Confidence monitoring
+  confidence:
+    collapse_threshold: 0.1
+    variance_min: 0.01
+    alert_on_low_entropy: true
+
+  # Alerting
+  alerts:
+    channels:
+      - slack
+      - pagerduty
+    severity_thresholds:
+      warning: 0.15
+      critical: 0.25
+
+logging:
+  level: ${LOG_LEVEL:-INFO}
+  format: json
+  include_trace_id: true

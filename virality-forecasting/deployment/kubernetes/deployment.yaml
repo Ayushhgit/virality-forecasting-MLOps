@@ -1,0 +1,167 @@
+---
+# Virality Forecasting - Kubernetes Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: virality-forecasting-api
+  labels:
+    app: virality-forecasting
+    component: api
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: virality-forecasting
+      component: api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: virality-forecasting
+        component: api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: virality-forecasting
+      containers:
+        - name: api
+          image: virality-forecasting:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            - name: MODEL_PATH
+              value: /models/production
+            - name: API_WORKERS
+              value: "4"
+            - name: LOG_LEVEL
+              value: INFO
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: virality-secrets
+                  key: redis-url
+            - name: MLFLOW_TRACKING_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: virality-config
+                  key: mlflow-uri
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: model-volume
+              mountPath: /models
+              readOnly: true
+      volumes:
+        - name: model-volume
+          persistentVolumeClaim:
+            claimName: virality-models-pvc
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: virality-forecasting-api
+  labels:
+    app: virality-forecasting
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 8000
+      protocol: TCP
+      name: http
+  selector:
+    app: virality-forecasting
+    component: api
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: virality-forecasting-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: virality-forecasting-api
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: virality-config
+data:
+  mlflow-uri: "http://mlflow:5000"
+  feature-store-backend: "redis"
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: virality-forecasting
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: virality-forecasting-ingress
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+spec:
+  rules:
+    - host: virality-api.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: virality-forecasting-api
+                port:
+                  number: 80
